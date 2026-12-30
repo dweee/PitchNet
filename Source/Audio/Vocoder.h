@@ -165,6 +165,8 @@ private:
   juce::String executionDevice = "DirectML";
 #elif defined(USE_CUDA)
   juce::String executionDevice = "CUDA";
+#elif defined(USE_MIGRAPHX)
+  juce::String executionDevice = "MIGraphX";
 #else
   juce::String executionDevice = "CPU";
 #endif

@@ -831,8 +831,8 @@ juce::StringArray SettingsComponent::getAvailableDevices()
       availableProviders = Ort::GetAvailableProviders();
 
     // Check which providers are available
-    bool hasCuda = false, hasDml = false, hasCoreML = false,
-         hasTensorRT = false;
+    bool hasCuda = false, hasMIGraphX = false, hasDml = false,
+         hasCoreML = false, hasTensorRT = false;
 
     for (const auto &provider : availableProviders)
     {
@@ -840,6 +840,8 @@ juce::StringArray SettingsComponent::getAvailableDevices()
 
       if (providerStr == "CUDAExecutionProvider")
         hasCuda = true;
+      else if (providerStr == "MIGraphXExecutionProvider")
+        hasMIGraphX = true;
       else if (providerStr == "DmlExecutionProvider")
         hasDml = true;
       else if (providerStr == "CoreMLExecutionProvider")
@@ -849,7 +851,7 @@ juce::StringArray SettingsComponent::getAvailableDevices()
     }
 
     // Add available GPU providers based on compile-time flags
-    // DML and CUDA are mutually exclusive
+    // DML, CUDA, and MIGraphX are mutually exclusive
 #ifdef USE_DIRECTML
     if (hasDml
 #ifdef _WIN32
@@ -864,11 +866,20 @@ juce::StringArray SettingsComponent::getAvailableDevices()
     {
       devices.add("CUDA");
     }
+#elif defined(USE_MIGRAPHX)
+    if (hasMIGraphX)
+    {
+      devices.add("MIGraphX");
+    }
 #else
     // No GPU compiled in, but show available providers for information
     if (hasCuda)
     {
       devices.add("CUDA");
+    }
+    if (hasMIGraphX)
+    {
+      devices.add("MIGraphX");
     }
     if (hasDml)
     {

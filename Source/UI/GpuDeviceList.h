@@ -52,7 +52,13 @@ juce::StringArray getDisplayAdapterNames();
 /**
  * True when AI Resynthesis can run off the CPU: always on macOS (Core ML), and
  * on Windows when the DirectML provider has a hardware adapter to run on,
- * and on Linux CUDA builds when a CUDA device and provider are available.
+ * and on Linux CUDA/MIGraphX builds when a GPU device and provider are available.
  */
 bool hasGpuInference();
+
+/**
+ * True on Linux laptops when running on battery power (no Mains supply online).
+ * Always false on desktops without a battery or on non-Linux platforms.
+ */
+bool isOnBatteryPower();
 } // namespace GpuDeviceList

@@ -1,6 +1,8 @@
 #include "GpuDeviceList.h"
 #include "../Utils/OnnxRuntime.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -202,6 +204,135 @@ juce::StringArray enumerateDirectMLDevices()
 
 #endif // HAVE_ONNXRUNTIME
 
+#if defined(JUCE_LINUX) && defined(USE_MIGRAPHX)
+struct KfdGpuNode
+{
+  int nodeId = 0;
+  juce::String name;
+  uint64_t vramBytes = 0;
+  bool isDiscrete = false;
+};
+
+std::vector<KfdGpuNode> enumerateKfdGpuNodes()
+{
+  std::vector<KfdGpuNode> nodes;
+  const juce::File topologyDir("/sys/class/kfd/kfd/topology/nodes");
+  if (!topologyDir.isDirectory())
+    return nodes;
+
+  for (const auto &entry : juce::RangedDirectoryIterator(
+           topologyDir, false, "*", juce::File::findDirectories))
+  {
+    const auto nodeDir = entry.getFile();
+    const auto propsFile = nodeDir.getChildFile("properties");
+    if (!propsFile.existsAsFile())
+      continue;
+
+    const auto propsText = propsFile.loadFileAsString();
+    int simdCount = 0;
+    int gpuId = 0;
+    int gfxTargetVersion = 0;
+    juce::String marketingName;
+
+    for (const auto &line : juce::StringArray::fromLines(propsText))
+    {
+      const auto trimmed = line.trim();
+      if (trimmed.startsWith("simd_count "))
+        simdCount = trimmed.fromFirstOccurrenceOf("simd_count ", false, false).getIntValue();
+      else if (trimmed.startsWith("gfx_target_version "))
+        gfxTargetVersion = trimmed.fromFirstOccurrenceOf("gfx_target_version ", false, false).getIntValue();
+      else if (trimmed.startsWith("marketing_name "))
+        marketingName = trimmed.fromFirstOccurrenceOf("marketing_name ", false, false).trim();
+    }
+
+    const auto gpuIdFile = nodeDir.getChildFile("gpu_id");
+    if (gpuIdFile.existsAsFile())
+      gpuId = gpuIdFile.loadFileAsString().trim().getIntValue();
+
+    if (simdCount <= 0 || gpuId == 0)
+      continue;
+
+    uint64_t vramBytes = 0;
+    const auto memBanksDir = nodeDir.getChildFile("mem_banks");
+    if (memBanksDir.isDirectory())
+    {
+      for (const auto &bank : juce::RangedDirectoryIterator(
+               memBanksDir, false, "*", juce::File::findDirectories))
+      {
+        const auto bankProps = bank.getFile().getChildFile("properties");
+        if (!bankProps.existsAsFile())
+          continue;
+        int heapType = 0;
+        uint64_t sizeBytes = 0;
+        for (const auto &line : juce::StringArray::fromLines(bankProps.loadFileAsString()))
+        {
+          const auto trimmed = line.trim();
+          if (trimmed.startsWith("heap_type "))
+            heapType = trimmed.fromFirstOccurrenceOf("heap_type ", false, false).getIntValue();
+          else if (trimmed.startsWith("size_in_bytes "))
+            sizeBytes = static_cast<uint64_t>(
+                trimmed.fromFirstOccurrenceOf("size_in_bytes ", false, false).getLargeIntValue());
+        }
+        // KFD heap_type 1 = FB_PUBLIC, 2 = FB_PRIVATE (VRAM)
+        if (heapType == 1 || heapType == 2)
+          vramBytes += sizeBytes;
+      }
+    }
+
+    KfdGpuNode node;
+    node.nodeId = nodeDir.getFileName().getIntValue();
+    node.vramBytes = vramBytes;
+    node.isDiscrete = vramBytes >= (1024ULL * 1024ULL * 1024ULL);
+    if (marketingName.isNotEmpty())
+      node.name = marketingName;
+    else if (gfxTargetVersion > 0)
+      node.name = "AMD GPU (gfx" + juce::String(gfxTargetVersion / 10000) +
+                  juce::String((gfxTargetVersion / 100) % 100) +
+                  juce::String::toHexString(gfxTargetVersion % 100) + ")";
+    else
+      node.name = "AMD GPU";
+    nodes.push_back(std::move(node));
+  }
+
+  std::sort(nodes.begin(), nodes.end(),
+            [](const KfdGpuNode &a, const KfdGpuNode &b) {
+              return a.nodeId < b.nodeId;
+            });
+  return nodes;
+}
+
+juce::StringArray enumerateMIGraphXDevices()
+{
+  juce::StringArray names;
+  const auto nodes = enumerateKfdGpuNodes();
+  for (size_t i = 0; i < nodes.size(); ++i)
+    names.add(nodes[i].name + " (MIGraphX)");
+
+  if (names.isEmpty())
+    names.add("GPU 0 (MIGraphX)");
+  return names;
+}
+
+int getLargestKfdGpuIndex()
+{
+  const auto nodes = enumerateKfdGpuNodes();
+  if (nodes.empty())
+    return 0;
+
+  int best = 0;
+  uint64_t bestVram = nodes[0].vramBytes;
+  for (size_t i = 1; i < nodes.size(); ++i)
+  {
+    if (nodes[i].vramBytes > bestVram)
+    {
+      bestVram = nodes[i].vramBytes;
+      best = static_cast<int>(i);
+    }
+  }
+  return best;
+}
+#endif
+
 juce::StringArray enumerateDevices(const juce::String &providerName)
 {
 #ifndef HAVE_ONNXRUNTIME
@@ -210,6 +341,11 @@ juce::StringArray enumerateDevices(const juce::String &providerName)
 #else
   if (providerName == "CUDA")
     return enumerateCudaDevices();
+
+#if defined(JUCE_LINUX) && defined(USE_MIGRAPHX)
+  if (providerName == "MIGraphX")
+    return enumerateMIGraphXDevices();
+#endif
 
   if (providerName == "DirectML")
     return enumerateDirectMLDevices();
@@ -248,6 +384,11 @@ juce::StringArray getDeviceNames(const juce::String &providerName)
 
 int getDefaultDeviceIndex(const juce::String &providerName)
 {
+#if defined(JUCE_LINUX) && defined(USE_MIGRAPHX)
+  if (providerName == "MIGraphX")
+    return getLargestKfdGpuIndex();
+#endif
+
   if (providerName != "DirectML")
     return 0;
 
@@ -322,6 +463,28 @@ bool hasGpuInference()
     }
   }();
   return available;
+#elif JUCE_LINUX && defined(USE_MIGRAPHX) && defined(HAVE_ONNXRUNTIME)
+  // Probe via ORT provider list + KFD sysfs topology without touching HIP so
+  // runtime-suspended discrete GPUs stay asleep on battery.
+  static const bool available = [] {
+    try
+    {
+      bool hasMIGraphXProvider = false;
+      for (const auto &provider : Ort::GetAvailableProviders())
+        hasMIGraphXProvider |= provider == "MIGraphXExecutionProvider";
+      if (!hasMIGraphXProvider)
+        return false;
+
+      return !enumerateKfdGpuNodes().empty();
+    }
+    catch (const std::exception &e)
+    {
+      juce::Logger::writeToLog(
+          juce::String("MIGraphX availability check failed: ") + e.what());
+      return false;
+    }
+  }();
+  return available;
 #elif defined(_WIN32) && defined(USE_DIRECTML) && defined(HAVE_ONNXRUNTIME)
   if (!OnnxRuntime::isAvailable())
     return false;
@@ -335,6 +498,37 @@ bool hasGpuInference()
   {
   }
   return false;
+#else
+  return false;
+#endif
+}
+
+bool isOnBatteryPower()
+{
+#if JUCE_LINUX
+  const juce::File powerSupplyDir("/sys/class/power_supply");
+  if (!powerSupplyDir.isDirectory())
+    return false;
+
+  bool sawBattery = false;
+  bool anyMainsOnline = false;
+  for (const auto &entry : juce::RangedDirectoryIterator(
+           powerSupplyDir, false, "*", juce::File::findDirectories))
+  {
+    const auto dir = entry.getFile();
+    const auto type = dir.getChildFile("type").loadFileAsString().trim();
+    if (type == "Battery")
+    {
+      sawBattery = true;
+    }
+    else if (type == "Mains")
+    {
+      const auto online = dir.getChildFile("online").loadFileAsString().trim();
+      if (online == "1")
+        anyMainsOnline = true;
+    }
+  }
+  return sawBattery && !anyMainsOnline;
 #else
   return false;
 #endif

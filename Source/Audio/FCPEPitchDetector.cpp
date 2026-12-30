@@ -276,6 +276,23 @@ bool FCPEPitchDetector::loadModel(const juce::File &modelPath,
     }
     else
 #endif
+#ifdef USE_MIGRAPHX
+        if (provider == GPUProvider::MIGraphX)
+    {
+      try
+      {
+        OrtMIGraphXProviderOptions migraphxOptions{};
+        migraphxOptions.device_id = deviceId;
+        migraphxOptions.migraphx_arena_extend_strategy = 1;
+        sessionOptions.AppendExecutionProvider_MIGraphX(migraphxOptions);
+      }
+      catch (const Ort::Exception &e)
+      {
+        LOG("FCPE MIGraphX provider setup failed: " + juce::String(e.what()));
+      }
+    }
+    else
+#endif
         if (provider == GPUProvider::CoreML)
     {
       try

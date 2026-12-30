@@ -202,6 +202,22 @@ GAMEDetector::createSessionOptions(GPUProvider provider, int deviceId)
     }
     else
 #endif
+#ifdef USE_MIGRAPHX
+        if (provider == GPUProvider::MIGraphX)
+    {
+        try
+        {
+            OrtMIGraphXProviderOptions migraphxOptions{};
+            migraphxOptions.device_id = deviceId;
+            migraphxOptions.migraphx_arena_extend_strategy = 1;
+            options.AppendExecutionProvider_MIGraphX(migraphxOptions);
+        }
+        catch (const Ort::Exception &)
+        {
+        }
+    }
+    else
+#endif
         if (provider == GPUProvider::CoreML)
     {
         try

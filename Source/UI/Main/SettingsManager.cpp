@@ -33,6 +33,16 @@ juce::String SettingsManager::getDefaultDevice()
 #elif JUCE_LINUX && defined(USE_CUDA)
     if (GpuDeviceList::hasGpuInference())
       return "CUDA";
+#elif JUCE_LINUX && defined(USE_MIGRAPHX)
+    const auto gpuOnBattery =
+        juce::SystemStats::getEnvironmentVariable("PITCHNET_GPU_ON_BATTERY", {})
+            .trim()
+            .toLowerCase();
+    const bool allowOnBattery =
+        gpuOnBattery == "1" || gpuOnBattery == "true" || gpuOnBattery == "yes";
+    if (GpuDeviceList::hasGpuInference() &&
+        (allowOnBattery || !GpuDeviceList::isOnBatteryPower()))
+      return "MIGraphX";
 #endif
     return "CPU";
   }();

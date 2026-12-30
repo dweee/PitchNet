@@ -51,7 +51,9 @@ endif()
 
 option(USE_GPU "Enable GPU acceleration for ONNX Runtime (not supported on macOS)" OFF)
 option(USE_CUDA "Enable CUDA execution provider" OFF)
+option(USE_MIGRAPHX "Enable MIGraphX execution provider (AMD ROCm on Linux)" OFF)
 option(USE_DIRECTML "Enable DirectML execution provider (Windows only)" ${PITCHNET_DEFAULT_USE_DIRECTML})
+option(PITCHNET_USE_SYSTEM_ONNXRUNTIME "Use system-installed ONNX Runtime instead of downloading from NuGet" OFF)
 option(USE_BUNDLED_CUDA_RUNTIME "Bundle minimal CUDA runtime DLLs (Windows only)" OFF)
 option(USE_BUNDLED_DIRECTML_RUNTIME "Bundle DirectML runtime DLL (Windows only)" OFF)
 option(USE_ASIO "Enable ASIO support (Windows only)" OFF)
@@ -90,10 +92,9 @@ if(APPLE)
         "(ONNX Runtime ${ONNXRUNTIME_MACOS_PACKAGE})")
 endif()
 
-# Check that CUDA and DirectML are not both enabled
-if(USE_CUDA AND USE_DIRECTML)
-    message(FATAL_ERROR "ERROR: USE_CUDA and USE_DIRECTML cannot be enabled at the same time. "
-                        "DirectML requires a separate version of ONNX Runtime. "
+# Check that CUDA, MIGraphX, and DirectML are mutually exclusive
+if((USE_CUDA AND USE_DIRECTML) OR (USE_CUDA AND USE_MIGRAPHX) OR (USE_MIGRAPHX AND USE_DIRECTML))
+    message(FATAL_ERROR "ERROR: USE_CUDA, USE_MIGRAPHX, and USE_DIRECTML are mutually exclusive. "
                         "Please enable only one of them.")
 endif()
 
@@ -101,6 +102,12 @@ endif()
 if(USE_CUDA)
     set(USE_GPU ON)
     message(STATUS "USE_CUDA=ON -> enabling USE_GPU automatically")
+endif()
+
+# If MIGraphX is requested, force GPU pipeline on
+if(USE_MIGRAPHX)
+    set(USE_GPU ON)
+    message(STATUS "USE_MIGRAPHX=ON -> enabling USE_GPU automatically")
 endif()
 
 # If DirectML is requested, force GPU pipeline on
@@ -125,6 +132,18 @@ if(PITCHNET_ASIO_ENABLED)
     set(PITCHNET_JUCE_ASIO_EXTERNAL 1)
 endif()
 
+if(PITCHNET_USE_SYSTEM_ONNXRUNTIME)
+    set(ONNXRUNTIME_INCLUDE_DIR "" CACHE PATH "Path to system ONNX Runtime headers")
+    set(ONNXRUNTIME_LIBRARY "" CACHE FILEPATH "Path to system ONNX Runtime shared library")
+    if(NOT ONNXRUNTIME_INCLUDE_DIR)
+        find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h
+            PATH_SUFFIXES onnxruntime onnxruntime/core/session)
+    endif()
+    if(NOT ONNXRUNTIME_LIBRARY)
+        find_library(ONNXRUNTIME_LIBRARY onnxruntime)
+    endif()
+    message(STATUS "Using system ONNX Runtime: include=${ONNXRUNTIME_INCLUDE_DIR}, lib=${ONNXRUNTIME_LIBRARY}")
+else()
 # Check if ONNX Runtime already exists in build directory
 if(APPLE)
     # Keep packages for different architecture selections separate so that
@@ -196,6 +215,7 @@ else()
         unset(ONNXRUNTIME_LIBRARY CACHE)
         find_library(ONNXRUNTIME_LIBRARY onnxruntime PATHS ${ONNXRUNTIME_ROOT}/lib NO_DEFAULT_PATH)
     endif()
+endif()
 endif()
 
 if(EXISTS ${ONNXRUNTIME_INCLUDE_DIR} AND ONNXRUNTIME_LIBRARY)
@@ -564,6 +584,12 @@ if(ONNXRUNTIME_FOUND)
         message(STATUS "CUDA execution provider: ENABLED")
     endif()
 
+    # Enable MIGraphX if requested (AMD ROCm on Linux)
+    if(USE_MIGRAPHX)
+        target_compile_definitions(pitchnet_core PUBLIC USE_MIGRAPHX=1)
+        message(STATUS "MIGraphX execution provider: ENABLED")
+    endif()
+
     # Enable DirectML if requested (Windows only)
     if(USE_DIRECTML AND WIN32)
         target_compile_definitions(pitchnet_core PUBLIC USE_DIRECTML=1)
@@ -900,11 +926,10 @@ target_compile_definitions(pitchnet_core PUBLIC
     JUCE_MODAL_LOOPS_PERMITTED=1
     PITCHNET_PROJECT_RESOURCES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Resources")
 
-# For Linux distribution packages, which keep the runtime resources (models,
-# lang, fonts) in a directory such as /usr/share/pitchnet. When unset, a
-# release build looks in /opt/Session Loops/PitchNet. A per-user install takes
-# precedence either way.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+# For Linux/macOS distribution packages, which keep the runtime resources
+# (models, lang, fonts) in a directory such as /usr/share/pitchnet or a Nix
+# store path. When unset, a release build looks in the platform default path.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
     set(PITCHNET_SYSTEM_RESOURCES_DIR "" CACHE PATH
         "Directory a release build loads its runtime resources from")
     if(PITCHNET_SYSTEM_RESOURCES_DIR)

@@ -932,13 +932,15 @@ Vocoder::inferChunkLocked(const std::vector<std::vector<float>> &mel,
   if (numFrames == 0)
     return {};
 
-  // On DirectML, run at a fixed length (see kDirectMLFrameBuckets). The pad
-  // repeats the last frame rather than going silent, so the frames that are
-  // kept see the sound carrying on, as at any other chunk boundary; the
-  // padded audio is cut off below.
-  const size_t modelFrames = executionDevice == "DirectML"
-                                 ? directMLBucketFrames(numFrames)
-                                 : numFrames;
+  // On DirectML and MIGraphX, run at a fixed length (see kDirectMLFrameBuckets)
+  // so the backend only compiles a small bounded set of shapes. The pad repeats
+  // the last frame rather than going silent, so the frames that are kept see
+  // the sound carrying on, as at any other chunk boundary; the padded audio is
+  // cut off below.
+  const size_t modelFrames =
+      (executionDevice == "DirectML" || executionDevice == "MIGraphX")
+          ? directMLBucketFrames(numFrames)
+          : numFrames;
 
   // Prepare mel input: [batch=1, num_mels, frames]
   melShapeScratch[0] = 1;
@@ -1482,6 +1484,33 @@ Ort::SessionOptions Vocoder::createSessionOptions()
     catch (const Ort::Exception &e)
     {
       log("Failed to add CUDA provider: " + std::string(e.what()));
+      log("Falling back to CPU");
+    }
+  }
+  else
+#endif
+#ifdef USE_MIGRAPHX
+  if (executionDevice == "MIGraphX")
+  {
+    try
+    {
+      OrtMIGraphXProviderOptions migraphxOptions{};
+      migraphxOptions.device_id = executionDeviceId;
+      migraphxOptions.migraphx_arena_extend_strategy = 1;
+      const auto fp16Env =
+          juce::SystemStats::getEnvironmentVariable("PITCHNET_MIGRAPHX_FP16", {})
+              .trim()
+              .toLowerCase();
+      if (fp16Env == "1" || fp16Env == "true" || fp16Env == "yes")
+        migraphxOptions.migraphx_fp16_enable = 1;
+      sessionOptions.AppendExecutionProvider_MIGraphX(migraphxOptions);
+      log("MIGraphX execution provider added (device " +
+          std::to_string(executionDeviceId) +
+          (migraphxOptions.migraphx_fp16_enable ? ", FP16)" : ", FP32)"));
+    }
+    catch (const Ort::Exception &e)
+    {
+      log("Failed to add MIGraphX provider: " + std::string(e.what()));
       log("Falling back to CPU");
     }
   }
