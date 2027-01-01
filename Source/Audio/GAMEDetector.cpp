@@ -3,6 +3,7 @@
 #include "../Utils/OnnxRuntime.h"
 #include "../Utils/OnnxThreading.h"
 #include "../Utils/Localization.h"
+#include <unordered_map>
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -207,10 +208,12 @@ GAMEDetector::createSessionOptions(GPUProvider provider, int deviceId)
     {
         try
         {
-            OrtMIGraphXProviderOptions migraphxOptions{};
-            migraphxOptions.device_id = deviceId;
-            migraphxOptions.migraphx_arena_extend_strategy = 1;
-            options.AppendExecutionProvider_MIGraphX(migraphxOptions);
+            // Not OrtMIGraphXProviderOptions: ONNX Runtime 1.32 turns its unset cache
+            // directory into "\"\"", and then every first Run() fails to write there.
+            std::unordered_map<std::string, std::string> migraphxOptions{
+                {"device_id", std::to_string(deviceId)},
+                {"migraphx_arena_extend_strategy", "kSameAsRequested"}};
+            options.AppendExecutionProvider("MIGraphX", migraphxOptions);
         }
         catch (const Ort::Exception &)
         {

@@ -5,6 +5,7 @@
 #include "../Utils/OnnxRuntime.h"
 #include "../Utils/OnnxThreading.h"
 #include "../Utils/PlatformPaths.h"
+#include <unordered_map>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1494,19 +1495,21 @@ Ort::SessionOptions Vocoder::createSessionOptions()
   {
     try
     {
-      OrtMIGraphXProviderOptions migraphxOptions{};
-      migraphxOptions.device_id = executionDeviceId;
-      migraphxOptions.migraphx_arena_extend_strategy = 1;
+      // Not OrtMIGraphXProviderOptions: ONNX Runtime 1.32 turns its unset cache
+      // directory into "\"\"", and then every first Run() fails to write there.
+      std::unordered_map<std::string, std::string> migraphxOptions{
+          {"device_id", std::to_string(executionDeviceId)},
+          {"migraphx_arena_extend_strategy", "kSameAsRequested"}};
       const auto fp16Env =
           juce::SystemStats::getEnvironmentVariable("PITCHNET_MIGRAPHX_FP16", {})
               .trim()
               .toLowerCase();
       if (fp16Env == "1" || fp16Env == "true" || fp16Env == "yes")
-        migraphxOptions.migraphx_fp16_enable = 1;
-      sessionOptions.AppendExecutionProvider_MIGraphX(migraphxOptions);
+        migraphxOptions["migraphx_fp16_enable"] = "1";
+      sessionOptions.AppendExecutionProvider("MIGraphX", migraphxOptions);
       log("MIGraphX execution provider added (device " +
           std::to_string(executionDeviceId) +
-          (migraphxOptions.migraphx_fp16_enable ? ", FP16)" : ", FP32)"));
+          (migraphxOptions.count("migraphx_fp16_enable") ? ", FP16)" : ", FP32)"));
     }
     catch (const Ort::Exception &e)
     {
