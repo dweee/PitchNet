@@ -1,6 +1,7 @@
 #include "RMVPEPitchDetector.h"
 #include "../Utils/AppLogger.h"
 #include "../Utils/OnnxThreading.h"
+#include <unordered_map>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -103,10 +104,12 @@ bool RMVPEPitchDetector::loadModel(const juce::File &modelPath,
     {
       try
       {
-        OrtMIGraphXProviderOptions migraphxOptions{};
-        migraphxOptions.device_id = deviceId;
-        migraphxOptions.migraphx_arena_extend_strategy = 1;
-        sessionOptions.AppendExecutionProvider_MIGraphX(migraphxOptions);
+        // Not OrtMIGraphXProviderOptions: ONNX Runtime 1.32 turns its unset cache
+        // directory into "\"\"", and then every first Run() fails to write there.
+        std::unordered_map<std::string, std::string> migraphxOptions{
+            {"device_id", std::to_string(deviceId)},
+            {"migraphx_arena_extend_strategy", "kSameAsRequested"}};
+        sessionOptions.AppendExecutionProvider("MIGraphX", migraphxOptions);
       }
       catch (const Ort::Exception &)
       {
